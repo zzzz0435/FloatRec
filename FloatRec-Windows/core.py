@@ -114,9 +114,15 @@ def mix_to_mp3(wavs: list[Path], mp3: Path, mix_wav: Path, block: int = SR * 10)
             r.close()
 
 
+# Whisper 的全形標點要用 3 個 token 拼，最後一塊拼錯就變成「Ｂ」「４」或「\ufffd」。
+# 正常的數字和英文它都寫半形，所以全形的一律當成拼壞的標點
+BROKEN = r"[\ufffd０-９Ａ-Ｚａ-ｚ＜＞﹑]+"
+BROKEN_BY_PUNCT = re.compile(rf"^{BROKEN}|(?<=[，。、？！,.?!]){BROKEN}|{BROKEN}(?=\s*[，。、？！,.?!])")
+
+
 def cleanup(text: str, cc) -> str:
-    # whisper-server 偶爾把全形標點切成兩半變成「\ufffd」：夾在中文字之間當逗號，其他去掉
-    t = re.sub(r"(?<=[\u4e00-\u9fff])\ufffd+(?=[\u4e00-\u9fff])", "，", text).replace("\ufffd", "")
+    t = BROKEN_BY_PUNCT.sub("", text.strip())  # 旁邊已經有標點：多的，去掉
+    t = re.sub(BROKEN, "，", t)
     t = cc.convert(t.strip())  # 漏出的簡體字 → 繁體
     for h, f in [(",", "，"), ("?", "？"), ("!", "！"), (":", "："), (";", "；")]:
         t = re.sub(r"(?<=[\u4e00-\u9fff])" + re.escape(h) + r"\s*", f, t)
@@ -398,6 +404,9 @@ def _check_live():
     live.finish(fake)
     # 半個標點變逗號、重複的短句丟掉、結尾變句號
     assert live.text() == "今天討論預算，大家好，下週交報告。", live.text()
+    for raw, want in [("先去刷卡Ｂ然後鎖庫存Ｂ。", "先去刷卡，然後鎖庫存。"), ("搜尋手機Ｂ,機", "搜尋手機，機"),
+                      ("變多呢Ｂ", "變多呢，"), ("Ｂ好，４對", "好，對"), ("花了28毫秒 Redis B", "花了28毫秒 Redis B")]:
+        assert cleanup(raw, live.cc) == want, cleanup(raw, live.cc)
     assert join_chunks(["好，", "。對"]) == "好，對"
     assert end_sentence("確認，") == "確認。" and end_sentence("好嗎？") == "好嗎？" and end_sentence("") == ""
     noise = Live()
